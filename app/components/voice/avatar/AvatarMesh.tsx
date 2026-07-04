@@ -12,9 +12,10 @@ const AVATAR_URL = './agent_men.glb';
 interface Props {
   state: AgentState;
   audioElementRef?: React.RefObject<HTMLAudioElement | null>;
+  getAmplitude?: () => number;
 }
 
-export default function AvatarMesh({ state }: Props) {
+export default function AvatarMesh({ state , getAmplitude}: Props) {
   const { scene } = useGLTF(AVATAR_URL);
   const hasLogged = useRef(false);
 
