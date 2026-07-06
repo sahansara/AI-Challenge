@@ -4,13 +4,18 @@ import * as THREE from 'three';
 //  Key systems:
 //  16-viseme phoneme machine  — realistic English phoneme sequencing
 //  Jaw spring physics         — mass / stiffness / damping, no lerp snapping
-//   Lip coarticulation         — each lip channel has its own inertia
-//   Eyelid physics             — independent spring per lid, saccade + drift
-//   Emotional arc system       — slow-moving background emotion colours everything
-//   Micro-expression beats     — short involuntary brow/cheek/nose pulses
-//   Breath pause system        — natural inter-phrase silence
-//   Natural asymmetry          — every channel slightly offset L vs R
-//   Perlin-style noise layers  — 3-octave layered sines, never periodic
+//  Lip coarticulation         — each lip channel has its own inertia +
+//                                anticipatory blend toward the NEXT phoneme
+//  Eyelid physics             — independent spring per lid, variable-speed
+//                                blinks, occasional double-blinks, blinks
+//                                that can ride along with a saccade
+//  Emotional arc system       — slow-moving background emotion colours everything
+//  Micro-expression beats     — short involuntary brow/cheek/nose pulses
+//  Breath pause system        — natural inter-phrase silence
+//  Natural asymmetry          — every channel slightly offset L vs R
+//  Rest-smile drift           — slow noise-based smile variation at idle
+//  Cheek puff on plosives     — short transient on bilabial closures
+//  Perlin-style noise layers  — 3-octave layered sines, never periodic
 //  Head spring nod            — jaw impulse fires downward head bounce
 
 
@@ -49,6 +54,15 @@ export function useSpeakingAnimation() {
   const sJawSideVel = useRef(0);
   const sJawSidePos = useRef(0);
 
+  // Cheek puff transient (bilabial plosives) 
+  const cheekPuff      = useRef(0);
+  const prevPress       = useRef(0);
+
+  // Rest-smile drift (slow noise layer so idle mouth isn't dead-static) 
+  const restSmileSeed  = useRef(Math.random() * 1000);
+  // Smile corner asymmetry drifts slowly instead of a fixed ratio
+  const smileAsymSeed  = useRef(Math.random() * 1000);
+
   // Eyelid physics (each lid is an independent underdamped spring)
   // Left eye
   const lidLPos = useRef(0);   
@@ -60,6 +74,12 @@ export function useSpeakingAnimation() {
   const blinkTimer2    = useRef(0);          
   const nextBlinkIn    = useRef(3.0 + Math.random() * 3.0);
   const blinkPhase     = useRef<'open'|'closing'|'opening'>('open');
+  // Blink speed/duration varies per-blink (not every blink is identical)
+  const blinkCloseK    = useRef(520);
+  const blinkOpenDelay = useRef(0); // brief "eyes shut" hold before reopening
+  const blinkOpenTimer = useRef(0);
+  // Double-blink chance
+  const pendingDoubleBlink = useRef(false);
   // Saccade 
   const saccadeTimer   = useRef(0);
   const saccadeTargetX = useRef(0);
@@ -254,8 +274,11 @@ export function useSpeakingAnimation() {
 
     //  4. VISEME / PHONEME MACHINE 
     phonemeTimer.current += dt;
-    const pIdx = phonemeIndex.current % VISEMES.length;
-    const vis  = VISEMES[pIdx];
+    const pIdx  = phonemeIndex.current % VISEMES.length;
+    const vis   = VISEMES[pIdx];
+    // NEXT phoneme — used below for anticipatory coarticulation
+    const nIdx  = (phonemeIndex.current + 1) % VISEMES.length;
+    const nVis  = VISEMES[nIdx];
     if (phonemeTimer.current >= phonemeDuration.current) {
       phonemeTimer.current = 0;
       phonemeDuration.current = vis[10] * (0.70 + Math.random() * 0.55);
@@ -267,6 +290,11 @@ export function useSpeakingAnimation() {
     }
     const prog  = Math.min(phonemeTimer.current / Math.max(phonemeDuration.current, 0.001), 1);
     const blend = ease(prog);
+    // Anticipatory blend — real speech starts shaping lips for the NEXT
+    // sound before the current one finishes (coarticulation). Only the
+    // slow-moving rounding muscles (funnel/pucker/wide) anticipate; jaw and
+    // fast twitch channels (press/roll) stay reactive to the current phoneme.
+    const anticipate = prog > 0.6 ? ease((prog - 0.6) / 0.4) : 0;
 
     //  5. JAW SPRING DYNAMICS ─
     // Noise: 3 octaves — syllable shimmer + word rhythm + phrase envelope
@@ -294,16 +322,24 @@ export function useSpeakingAnimation() {
     const jawDrift = sJawSidePos.current;
 
     //  7. LIP CHANNELS ─
-    // Each channel uses its OWN lerp speed to model different tissue inertia
+    // Each channel uses its OWN lerp speed to model different tissue inertia.
+    // Rounding channels (wide/funnel/pucker) blend toward the NEXT phoneme's
+    // shape late in the current one, so lips visibly pre-shape mid-word —
+    // this is the main thing that reads as "coarticulated" instead of
+    // "one shape snaps to the next shape."
 
-    // Wide / EE stretch — snaps open fast (elastic corners), closes slower
-    const wT = vis[1] * blend * pb;
+    // Wide / EE stretch — snaps open fast (elastic corners), closes slower,
+    // and anticipates the next vowel's width late in the current phoneme
+    const wCurrent = vis[1] * blend;
+    const wNext    = nVis[1] * anticipate;
+    const wT = Math.max(wCurrent, wNext) * pb;
     sWide.current = THREE.MathUtils.lerp(sWide.current, wT,
       wT > sWide.current ? dt * 30 : dt * 12);
     setMorph('mouthLeft',  THREE.MathUtils.clamp(sWide.current * 0.78 + jawDrift, 0, 1));
     setMorph('mouthRight', THREE.MathUtils.clamp(sWide.current * 0.70 - jawDrift, 0, 1));
 
-    // Bilabial press — snaps shut hard, peels open slowly
+    // Bilabial press — snaps shut hard, peels open slowly (this one stays
+    // reactive, not anticipatory — lip closure is a hard articulatory target)
     const pT = vis[2] * blend * pb;
     sPress.current = THREE.MathUtils.lerp(sPress.current, pT,
       pT > sPress.current ? dt * 38 : dt * 16);
@@ -311,8 +347,12 @@ export function useSpeakingAnimation() {
     setMorph('mouthPressLeft',  sPress.current * 0.38);
     setMorph('mouthPressRight', sPress.current * 0.32); // slight asymmetry
 
-    // Funnel / OO — medium inertia (lips heavier than corners)
-    const fT = vis[3] * blend * pb;
+    // Funnel / OO — medium inertia, anticipates next phoneme's rounding
+    // (rounding is the classic textbook coarticulation example: "stew" rounds
+    // lips on the S, well before the actual OO sound)
+    const fCurrent = vis[3] * blend;
+    const fNext    = nVis[3] * anticipate;
+    const fT = Math.max(fCurrent, fNext) * pb;
     sFunnel.current = THREE.MathUtils.lerp(sFunnel.current, fT, dt * 20);
     setMorph('mouthFunnel', sFunnel.current * 0.68);
 
@@ -343,17 +383,30 @@ export function useSpeakingAnimation() {
     setMorph('mouthLowerDownLeft',  sLowerL.current);
     setMorph('mouthLowerDownRight', sLowerR.current);
 
-    //  9. SMILE — emotion-biased + vowel accent ─
+    //  9. SMILE — emotion-biased + vowel accent + slow rest-drift ─
+    // A perfectly flat baseline smile between beats reads as "dead" — real
+    // faces drift very slightly even at rest. Layer in a slow 2-octave noise
+    // on top of the emotion bias so the resting mouth breathes a little.
+    const restDrift = noise3(restSmileSeed.current, t, 0.35, 0.9, 0) * 0.025;
     const smileTarget = eSmile.current
+      + restDrift
       + vis[8] * blend          // phoneme's own smile component
       + (finalJaw > 0.38 ? 0.06 : 0)   // jaw-open bonus
       + (mp === 5 ? 0.12 * mf : 0);    // warm-squint micro beat
     sSmile.current = THREE.MathUtils.lerp(sSmile.current, smileTarget * pb + 0.04, dt * 7);
-    setMorph('mouthSmile', sSmile.current);
+
+    // Corner asymmetry drifts slowly instead of a fixed L/R ratio — most
+    // people's smile is very slightly stronger on one side, and it isn't
+    // always the same side moment to moment on a talking face.
+    const smileAsym = 0.5 + noise3(smileAsymSeed.current, t, 0.18, 0.41, 0) * 0.5; // ~0.0–1.0
+    const smileL = sSmile.current * (0.85 + smileAsym * 0.15);
+    const smileR = sSmile.current * (1.00 - smileAsym * 0.15);
+    setMorph('mouthSmileLeft',  THREE.MathUtils.clamp(smileL, 0, 1));
+    setMorph('mouthSmileRight', THREE.MathUtils.clamp(smileR, 0, 1));
 
     // Dimples deepen with smile, asymmetric
-    sDimpleL.current = THREE.MathUtils.lerp(sDimpleL.current, sSmile.current * 0.58, dt * 10);
-    sDimpleR.current = THREE.MathUtils.lerp(sDimpleR.current, sSmile.current * 0.50, dt * 11);
+    sDimpleL.current = THREE.MathUtils.lerp(sDimpleL.current, smileL * 0.58, dt * 10);
+    sDimpleR.current = THREE.MathUtils.lerp(sDimpleR.current, smileR * 0.50, dt * 11);
     setMorph('mouthDimpleLeft',  sDimpleL.current);
     setMorph('mouthDimpleRight', sDimpleR.current);
 
@@ -364,12 +417,25 @@ export function useSpeakingAnimation() {
     setMorph('noseSneerLeft',  sSneerL.current);
     setMorph('noseSneerRight', sSneerR.current);
 
-    //  11. CHEEKS — emotion + smile + open vowel ─
-    const cheekBase = eCheek.current + sSmile.current * 0.52 + (finalJaw > 0.44 ? 0.09 : 0);
+    //  11. CHEEKS — emotion + smile + open vowel + plosive puff ─
+    // Short transient puff whenever a bilabial closure (P/B/M) fires — real
+    // cheeks flex slightly under the pressure build-up right before the lips
+    // pop open. Detected as a rising edge on the press channel.
+    const pressRising = Math.max(0, vis[2] - prevPress.current);
+    prevPress.current = vis[2];
+    cheekPuff.current = THREE.MathUtils.lerp(
+      cheekPuff.current,
+      pressRising > 0.3 ? 0.14 : 0,
+      pressRising > 0.3 ? dt * 40 : dt * 6
+    );
+
+    const cheekBase = eCheek.current + sSmile.current * 0.52 + (finalJaw > 0.44 ? 0.09 : 0) + cheekPuff.current;
     sCheekL.current = THREE.MathUtils.lerp(sCheekL.current, cheekBase,        dt * 6);
     sCheekR.current = THREE.MathUtils.lerp(sCheekR.current, cheekBase * 0.90, dt * 6);
     setMorph('cheekSquintLeft',  sCheekL.current);
     setMorph('cheekSquintRight', sCheekR.current);
+    // Feed the same puff transient into cheekPuff morph if the model has one
+    setMorph('cheekPuff', cheekPuff.current * 0.6);
 
     //  12. BROW MICRO-TREMOR 
     // Eyebrows are never perfectly still — tiny 2–4 Hz involuntary tremor
@@ -405,37 +471,59 @@ export function useSpeakingAnimation() {
     setMorph('browOuterUpRight', sBrowOuterR.current);
 
     //  14. EYELID PHYSICS 
-    // Independent underdamped spring per lid for natural asymmetric blinking
+    // Independent underdamped spring per lid for natural asymmetric blinking.
+    // Blink speed now varies per-blink, ~12% of blinks are natural double
+    // blinks, and a blink can be nudged to ride along with a saccade.
     blinkTimer2.current += dt;
     if (blinkTimer2.current >= nextBlinkIn.current && blinkPhase.current === 'open') {
       blinkPhase.current   = 'closing';
       blinkTimer2.current  = 0;
       nextBlinkIn.current  = 2.8 + Math.random() * 3.5;
+      // Pick this blink's speed — most blinks are brisk, some are a touch
+      // slower/lazier (people blink differently when relaxed vs. alert)
+      blinkCloseK.current  = 460 + Math.random() * 140;
+      blinkOpenDelay.current = Math.random() * 0.03; // 0–30ms fully-shut hold
+      blinkOpenTimer.current = 0;
+      pendingDoubleBlink.current = Math.random() < 0.12;
     }
 
     let lidTarget = 0; // open
     if (blinkPhase.current === 'closing') {
-      // Drive lids to close in ~55ms
       lidTarget = 1;
       if (lidLPos.current > 0.92) {
+        blinkOpenTimer.current = 0;
         blinkPhase.current = 'opening';
       }
     }
     if (blinkPhase.current === 'opening') {
-      lidTarget = 0;
-      if (lidLPos.current < 0.05) {
-        blinkPhase.current = 'open';
+      // brief fully-shut hold before reopening — real blinks aren't a
+      // perfect symmetric V shape, they linger closed for a beat
+      if (blinkOpenTimer.current < blinkOpenDelay.current) {
+        blinkOpenTimer.current += dt;
+        lidTarget = 1;
+      } else {
+        lidTarget = 0;
+        if (lidLPos.current < 0.05) {
+          if (pendingDoubleBlink.current) {
+            // fire the second half of a double-blink almost immediately
+            pendingDoubleBlink.current = false;
+            blinkPhase.current   = 'closing';
+            blinkCloseK.current  = 500 + Math.random() * 100;
+          } else {
+            blinkPhase.current = 'open';
+          }
+        }
       }
     }
 
-    // Left lid spring — slightly faster
-    const [llPos, llVel] = springStep(lidLPos.current, lidLVel.current, lidTarget, 520, 22, dt);
+    // Left lid spring — speed set per-blink above
+    const [llPos, llVel] = springStep(lidLPos.current, lidLVel.current, lidTarget, blinkCloseK.current, 22, dt);
     lidLPos.current = THREE.MathUtils.clamp(llPos, 0, 1);
     lidLVel.current = llVel;
 
     // Right lid spring — tiny lag (perfectly synchronous lids look CG)
     const rightTarget = THREE.MathUtils.lerp(lidTarget, lidLPos.current, 0.08);
-    const [lrPos, lrVel] = springStep(lidRPos.current, lidRVel.current, rightTarget, 480, 21, dt);
+    const [lrPos, lrVel] = springStep(lidRPos.current, lidRVel.current, rightTarget, blinkCloseK.current * 0.92, 21, dt);
     lidRPos.current = THREE.MathUtils.clamp(lrPos, 0, 1);
     lidRVel.current = lrVel;
 
@@ -466,6 +554,11 @@ export function useSpeakingAnimation() {
       // Very small — just enough to feel alive, not enough to look broken
       saccadeTargetX.current = (Math.random() - 0.5) * 0.022;
       saccadeTargetY.current = (Math.random() - 0.5) * 0.012;
+      // Real eyes often blink right around a saccade — small chance to
+      // trigger an early blink here if we're not already mid-blink
+      if (blinkPhase.current === 'open' && Math.random() < 0.18) {
+        blinkTimer2.current = nextBlinkIn.current; // fires on next tick above
+      }
     }
     eyeGazeX.current = THREE.MathUtils.lerp(eyeGazeX.current, saccadeTargetX.current, dt * 18);
     eyeGazeY.current = THREE.MathUtils.lerp(eyeGazeY.current, saccadeTargetY.current, dt * 18);

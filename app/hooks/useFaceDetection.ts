@@ -1,7 +1,6 @@
 'use client';
 // hooks/useFaceDetection.ts
-// runs face-api.js in browser — no server, no API key, fully free
-// detects: presence, emotion, head nod/shake
+// detects presence, emotion, head nod/shake
 // models load from /public/models/ folder
 
 import { useRef, useCallback, useEffect, useState } from 'react';
@@ -32,7 +31,7 @@ function mapExpression(expressions: Record<string, number>): { emotion: UserEmot
     sad:       'sad',
     angry:     'angry',
     fearful:   'fearful',
-    disgusted: 'confused', // map disgusted → confused (more useful for support agent)
+    disgusted: 'confused', // map disgusted → confused 
   };
 
   let best = 'neutral';
@@ -99,7 +98,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
         .withFaceLandmarks(true)   // tiny landmark model
         .withFaceExpressions();
 
-      // ── PRESENCE ────────────────────────────────────────────────
+      //  PRESENCE 
       const presence: Presence = detection ? 'present' : 'absent';
       if (presence !== prevPresenceRef.current) {
         prevPresenceRef.current = presence;
@@ -112,7 +111,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
         return;
       }
 
-      // ── EMOTION ──────────────────────────────────────────────────
+      // EMOTION 
       const { emotion, confidence } = mapExpression(detection.expressions as unknown as Record<string, number>);
       if (emotion !== prevEmotionRef.current && confidence > 0.55) {
         prevEmotionRef.current = emotion;
@@ -120,7 +119,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
         console.log(`😊 emotion: ${emotion} (${(confidence * 100).toFixed(0)}%)`);
       }
 
-      // ── HEAD POSE — nod / shake via landmark movement ────────────
+      //  HEAD POSE — nod / shake via landmark movement 
       const nose = detection.landmarks.getNose()[0]; // nose tip point
       headYHistory.current.push(nose.y);
       headYXHistory.current.push(nose.x);

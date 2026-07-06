@@ -1,23 +1,11 @@
 // app/hooks/useGeminiLive.ts
-// ─────────────────────────────────────────────────────────────────
-// FIXES vs previous version:
-//   BUG 1 (fatal): realtimeInput.mediaChunks is DEPRECATED in the new
-//          Live API. Replace with realtimeInput.audio = { data, mimeType }
-//   BUG 2 (warning): ScriptProcessorNode deprecated →
-//          AudioWorkletNode via inline Blob URL (no extra file needed)
-//
-// SETUP: .env.local → NEXT_PUBLIC_GEMINI_API_KEY=your-key
-// MODEL: set MODEL below to whatever model your API key has access to
-// ─────────────────────────────────────────────────────────────────
+
 'use client';
 import { useRef, useState, useCallback } from 'react';
 import { AppLanguage } from '../components/voice/types';
 
-// ── Adjust model to whatever your API key supports ───────────────
-// Confirmed working models (as of 2025):
-//   'models/gemini-2.5-flash-preview-native-audio-dialog'
-//   'models/gemini-2.0-flash-live-001'
-//   'models/gemini-live-2.5-flash-preview'  ← try this if others fail
+//  gemini 3.1 preview
+
 const MODEL  = 'models/gemini-3.1-flash-live-preview';
 const WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent';
 
@@ -25,7 +13,7 @@ const TARGET_SR = 16000; // Gemini input: 16 kHz
 const OUTPUT_SR = 24000; // Gemini output: 24 kHz
 const WORKLET_ACCUMULATE = 4096; // samples to accumulate before sending
 
-// ── Types ─────────────────────────────────────────────────────────
+// Types 
 export type LiveState =
   | 'disconnected' | 'connecting' | 'listening' | 'thinking' | 'speaking';
 
@@ -42,7 +30,7 @@ interface Return {
   wsSend:     (payload: object) => void;
 }
 
-// ── PCM helpers ───────────────────────────────────────────────────
+// PCM helpers 
 function float32ToPCM16(f32: Float32Array): ArrayBuffer {
   const buf  = new ArrayBuffer(f32.length * 2);
   const view = new DataView(buf);
@@ -86,7 +74,7 @@ function mergeF32(arrays: Float32Array[]): Float32Array {
   return out;
 }
 
-// ── AudioWorklet code (runs in audio thread, no btoa needed here) ─
+//  AudioWorklet code (runs in audio thread, no btoa needed here) ─
 // We load this via a Blob URL so no extra public file is required
 const WORKLET_CODE = `
 class MicCapture extends AudioWorkletProcessor {
@@ -99,7 +87,7 @@ class MicCapture extends AudioWorkletProcessor {
 registerProcessor('mic-capture', MicCapture);
 `;
 
-// ── System prompt ─────────────────────────────────────────────────
+//  System prompt 
 const SYSTEM_PROMPT = `You are Vidya, a warm and professional AI voice assistant for SLT Mobitel — Sri Lanka's leading telecommunications company.
 
 Respond in the SAME language the user speaks: English, Sinhala (සිංහල), or Tamil (தமிழ்). Auto-detect from the first message.
@@ -121,7 +109,7 @@ const TOOLS = [{
   }],
 }];
 
-// ─────────────────────────────────────────────────────────────────
+
 export function useGeminiLive({ language, onTurnComplete, onError }: Options): Return {
 
   const [liveState, setLiveState] = useState<LiveState>('disconnected');
@@ -143,7 +131,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
 
   const go = (s: LiveState) => { stateRef.current = s; setLiveState(s); };
 
-  // ── Play 24 kHz PCM chunk from Gemini ─────────────────────────
+  //  Play 24 kHz PCM chunk from Gemini 
   const playChunk = (b64: string) => {
     const ctx = outputCtxRef.current;
     if (!ctx) return;
@@ -168,7 +156,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     src.onended = () => { sourcesRef.current = sourcesRef.current.filter(s => s !== src); };
   };
 
-  // ── Interrupt ─────────────────────────────────────────────────
+  //  Interrupt 
   const interrupt = useCallback(() => {
     sourcesRef.current.forEach(s => { try { s.stop(0); } catch {} });
     sourcesRef.current = [];
@@ -176,15 +164,53 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     if (stateRef.current === 'speaking') go('listening');
   }, []);
 
-  // ── RAG tool call ─────────────────────────────────────────────
+  //  RAG tool call 
   const handleToolCall = async (tc: {
-    functionCalls: { id: string; name: string; args: Record<string, string> }[]
-  }) => {
-    go('thinking');
-    const responses = [];
-    for (const call of tc.functionCalls ?? []) {
-      if (call.name === 'search_knowledge_base') {
-        try {
+  functionCalls: { id: string; name: string; args: Record<string, string> }[]
+}) => {
+  go('thinking');
+
+  // filler phrases per language — tells user we're searching
+  const fillers: Record<string, string[]> = {
+    en: [
+      'Ah, let me check that for you real quick.',
+      'One moment, I am searching our knowledge base.',
+      'Sure, give me just a second to look that up.',
+      'Let me find that information for you.',
+    ],
+    si: [
+      ' ඒක මම දැන් බලන්නම්.',
+      'ටිකක් ඉන්න, මම දැන් සොයන්නම්.',
+      'හරි, ඒ ගැන තොරතුරු ගන්නම්.',
+    ],
+    ta: [
+      'ஒரு நிமிடம், நான் இப்போது தேடுகிறேன்.',
+      'சரி, கொஞ்சம் பொறுங்கள், நான் தேடுகிறேன்.',
+      'தகவல் எடுக்கிறேன், ஒரு நிமிடம்.',
+    ],
+  };
+
+  // pick random filler for current language
+  const langFillers = fillers[language] ?? fillers['en'];
+  const filler = langFillers[Math.floor(Math.random() * langFillers.length)];
+
+  // send filler as a model turn so Gemini speaks it immediately
+  if (wsRef.current?.readyState === WebSocket.OPEN) {
+    wsRef.current.send(JSON.stringify({
+      clientContent: {
+        turns: [{ role: 'user', parts: [{ text: `Say exactly this and nothing else: "${filler}"` }] }],
+        turnComplete: true
+      }
+    }));
+  }
+
+  // small delay so filler starts playing before search begins
+  await new Promise(r => setTimeout(r, 800));
+
+  const responses = [];
+  for (const call of tc.functionCalls ?? []) {
+    if (call.name === 'search_knowledge_base') {
+      try {
           const r = await fetch(`/api/rag/search?query=${encodeURIComponent(call.args.query ?? '')}`);
           const d = await r.json() as { result: string };
           responses.push({ id: call.id, name: call.name, response: { output: d.result || 'No relevant information found.' } });
@@ -198,8 +224,8 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     }
   };
 
-  // ── Send accumulated PCM to Gemini ────────────────────────────
-  // FIX: Use realtimeInput.audio (NOT deprecated mediaChunks)
+  // Send accumulated PCM to Gemini 
+  // Use realtimeInput.audio 
   const sendAudioChunk = (f32: Float32Array) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
     if (stateRef.current !== 'listening') return; // gate: don't send while Gemini speaks
@@ -208,7 +234,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     const pcm16     = float32ToPCM16(resampled);
     const b64       = bufToB64(pcm16);
 
-    // ✅ NEW FORMAT — realtimeInput.audio (replaces deprecated mediaChunks)
+    //  NEW FORMAT — realtimeInput.audio (replaces deprecated mediaChunks)
     wsRef.current.send(JSON.stringify({
       realtimeInput: {
         audio: {
@@ -219,7 +245,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     }));
   };
 
-  // ── Start AudioWorklet mic capture ────────────────────────────
+  //  Start AudioWorklet mic capture 
   const startMic = async (stream: MediaStream, ctx: AudioContext) => {
     // Load worklet via inline Blob URL (no public file needed)
     const blob    = new Blob([WORKLET_CODE], { type: 'application/javascript' });
@@ -250,7 +276,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
     worklet.connect(ctx.destination); // must connect output for worklet to run
   };
 
-  // ── Connect ───────────────────────────────────────────────────
+  // Connect 
   const connect = useCallback(async () => {
     disconnect();
     go('connecting');
@@ -299,7 +325,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
               responseModalities: ['AUDIO'],
               speechConfig: {
                 voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: 'Aoede' },
+                  prebuiltVoiceConfig: { voiceName: 'Sadaltager' },
                 },
               },
             },
@@ -395,7 +421,7 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [language]);
 
-  // ── Disconnect & full cleanup ─────────────────────────────────
+  //  Disconnect & full cleanup 
   const disconnect = useCallback(() => {
     // Stop worklet
     workletRef.current?.port.close();

@@ -11,7 +11,7 @@ interface Props {
   statusMsg:         string;
   audioElementRef?:  React.RefObject<HTMLAudioElement | null>;
   theme?:            'dark' | 'light';
-  getAmplitude?:     () => number;  // from useGeminiLive — drives real lip sync
+  getAmplitude?:     () => number;  
 }
 
 export default function AvatarStage({ state, statusMsg, theme = 'dark', getAmplitude }: Props) {

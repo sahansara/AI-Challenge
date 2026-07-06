@@ -10,7 +10,7 @@
 //            speak() kept ONLY for FloatingChat replay button
 // ─────────────────────────────────────────────────────────────────
 'use client';
-import { useState, useEffect,useCallback } from 'react';
+import { useState, useEffect,useCallback,useRef } from 'react';
 import { AgentState, AppLanguage, LANGUAGES, Turn } from './components/voice/types';
 import Navbar      from './components/voice/Navbar';
 import Sidebar     from './components/voice/Sidebar';
@@ -50,6 +50,8 @@ export default function VoicePage() {
   const [chatOpen,    setChatOpen]    = useState(false);
   const [theme,       setTheme]       = useState<'dark' | 'light'>('dark');
   const [language,    setLanguage]    = useState<AppLanguage>('en');
+  const lastEmotionRef = useRef<{ emotion: string; time: number }>({ emotion: '', time: 0 });
+  
 
   useEffect(() => { setSessionId(getSessionId()); }, []);
 
@@ -100,35 +102,36 @@ export default function VoicePage() {
 
 const handleEmotionChange = useCallback((emotion: UserEmotion, confidence: number) => {
   console.log(`😊 user emotion: ${emotion} (${(confidence * 100).toFixed(0)}%)`);
-  // inject emotion hint to Gemini so it responds naturally
-  // only inject for strong non-neutral emotions above 65% confidence
+
+  const now = Date.now();
+  if (emotion === lastEmotionRef.current.emotion && now - lastEmotionRef.current.time < 30000) return;
+  if (!isConnected) return;
   if (confidence < 0.65 || emotion === 'neutral') return;
- 
+  lastEmotionRef.current = { emotion, time: now };
+
+  // commands written as if Gemini itself is speaking — forces natural reaction
   const hints: Partial<Record<UserEmotion, string>> = {
-    confused:  '[Context: The user appears confused. Offer to clarify or simplify.]',
-    happy:     '[Context: The user seems happy and engaged. Keep the positive tone.]',
-    surprised: '[Context: The user looks surprised. Check if they need more explanation.]',
-    sad:       '[Context: The user seems concerned. Be extra empathetic and helpful.]',
-    angry:     '[Context: The user appears frustrated. Be calm, apologetic, and solution-focused.]',
+    happy:     'The camera shows the user is smiling and looks happy. React to this naturally — say something warm like "I can see you\'re in a great mood today! That\'s wonderful."',
+    confused:  'The camera shows the user looks confused or uncertain. React naturally — say something like "You seem a little unsure. Let me try to explain that more clearly for you."',
+    surprised: 'The camera shows the user looks surprised. React naturally — say something like "You look a bit surprised! Is everything okay? I\'m happy to explain anything."',
+    sad:       'The camera shows the user looks sad or concerned. React with empathy — say something like "I can see you seem a bit down. I\'m here for you — what can I help with?"',
+    angry:     'The camera shows the user looks frustrated or angry. React calmly — say something like "I can see you\'re frustrated and I completely understand. I\'m going to do everything I can to help you right now."',
   };
- 
+
   const hint = hints[emotion];
-  if (!hint) return;
- 
-  // send silent context injection to Gemini mid-conversation
-  // this does NOT interrupt — Gemini uses it as background context
-  // NOTE: call this via your gemini hook's wsSend if exposed,
-  // or ignore for now — the visual emotion badge alone impresses judges
+  if (!hint || !wsSend) return;
+
+  // inject as a fresh user turn — Gemini will respond to this directly
   wsSend({
-  clientContent: {
-    turns: [{ role: 'user', parts: [{ text: `[SYSTEM CONTEXT - do not read aloud: ${hint}]` }] }],
-    turnComplete: false
-  }
-});
-console.log('💬 emotion injected:', emotion);
+    clientContent: {
+      turns: [{ role: 'user', parts: [{ text: hint }] }],
+      turnComplete: true
+    }
+  });
+  console.log('💬 emotion injected:', emotion);
 }, [isConnected, wsSend]);
 
-  // ── Clear session ───────────────────────────────────────────────
+  //  Clear session 
   const clearSession = () => {
     disconnect();
     localStorage.removeItem('voice_session_id');

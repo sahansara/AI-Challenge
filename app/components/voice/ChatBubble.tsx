@@ -45,7 +45,7 @@ export default function ChatBubble({ turn, onReplay }: Props) {
         <div className="flex justify-start gap-2.5 items-end w-full">
           {/* Avatar */}
           <div className="w-7 h-7 rounded-lg border border-[#1a5276]/40 flex items-center justify-center text-sm shrink-0 "
-            style={{ background: 'linear-gradient(135deg,#0a1628,#0d2240)' }}>🤖</div>
+            style={{ background: 'linear-gradient(135deg,#0a1628,#0d2240)' }}>🧑‍💼</div>
           <div className="max-w-[75%] space-y-1">
             <div className="px-4 py-2.5 rounded-2xl rounded-bl-sm border border-green-900/40"
               style={{ background: 'linear-gradient(135deg,#071a0e,#091a0d)' }}>

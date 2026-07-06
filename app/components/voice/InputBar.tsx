@@ -36,7 +36,7 @@ export default function InputBar({ liveState, error, attachedFile, onFileChange,
   const callTimer   = useCallTimer(isConnected && liveState !== 'connecting');
 
   return (
-    <div className="shrink-0 border-t px-4 py-3 relative"
+    <div className="shrink-0 border-t py-3 relative flex items-center gap-1 px-4 w-full max-w-4xl mx-auto"
       style={{ background: 'rgba(6,11,21,0.97)', backdropFilter: 'blur(12px)', borderColor: 'rgba(255,255,255,0.06)' }}>
 
       {/* top accent line — matches navbar */}
@@ -94,7 +94,7 @@ export default function InputBar({ liveState, error, attachedFile, onFileChange,
             </button>
           )}
 
-          {/* ── MAIN BUTTON — single button that changes per state ── */}
+          {/*  MAIN BUTTON — single button that changes per state  */}
 
           {liveState === 'disconnected' && (
             <button onClick={onConnect}
