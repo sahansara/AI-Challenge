@@ -46,8 +46,7 @@ export default function AvatarMesh({ state , getAmplitude}: Props) {
       const m = obj as THREE.SkinnedMesh;
       if (m.isMesh && m.morphTargetDictionary) morphs.push(...Object.keys(m.morphTargetDictionary));
     });
-    console.log('🦴 BONES:', bones.join(', '));
-    console.log('😮 MORPHS:', [...new Set(morphs)].join(', '));
+    
   }, [scene]);
 
   useFrame((three, delta) => {

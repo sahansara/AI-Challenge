@@ -169,7 +169,7 @@ export async function POST(request: NextRequest) {
       userText = await googleSTT(audioBuffer, langCode);
     }
 
-    console.log(`[${langCode}] heard: "${userText}"`);
+    
     if (!userText) return NextResponse.json({ error: 'could not understand audio' }, { status: 400 });
 
     // save user message to SQLite memory (conversation history)
@@ -229,7 +229,7 @@ export async function POST(request: NextRequest) {
       let webData = '';
       const scrapeDecision = await needsLiveScraping(userText);
       if (scrapeDecision.needed && scrapeDecision.url) {
-        console.log(`🌐 live scraping: ${scrapeDecision.url}`);
+        
         try { webData = await scrapeWebsite(scrapeDecision.url); }
         catch { webData = 'website could not be loaded'; }
       }
@@ -270,7 +270,7 @@ If the answer is in the SLT information above, use it. If not, use your general 
 
     // save assistant answer to SQLite memory for future context
     saveTurn(sessionId, 'assistant', answer);
-    console.log(`[${langCode}] answer ready — ${answer.length} chars`);
+    
 
     // ── STEP 6: Text to Speech ────────────────────────────────
     // English → return text only, frontend uses browser TTS (fast, free)

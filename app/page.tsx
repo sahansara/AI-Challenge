@@ -66,11 +66,11 @@ export default function VoicePage() {
   };
 
   const handlePresenceChange = useCallback((presence: Presence) => {
-    console.log(`👤 user ${presence}`);
+    
   }, []);
 
   const handleEmotionChange = useCallback((emotion: UserEmotion, confidence: number) => {
-    console.log(`😊 user emotion: ${emotion} (${(confidence * 100).toFixed(0)}%)`);
+    
     const now = Date.now();
     if (emotion === lastEmotionRef.current.emotion && now - lastEmotionRef.current.time < 30000) return;
     if (!isConnected) return;
@@ -88,7 +88,7 @@ export default function VoicePage() {
     const hint = hints[emotion];
     if (!hint || !wsSend) return;
     wsSend({ clientContent: { turns: [{ role: 'user', parts: [{ text: hint }] }], turnComplete: true } });
-    console.log('💬 emotion injected:', emotion);
+    
   }, [isConnected, wsSend]);
 
   const clearSession = () => {

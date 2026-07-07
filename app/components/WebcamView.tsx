@@ -52,7 +52,7 @@ export default function WebcamView({ onPresenceChange, onEmotionChange, isLive =
             videoRef.current.srcObject = stream;
             videoRef.current.play();
             setCamReady(true);
-            console.log('📷 webcam started');
+            
           }
         })
         .catch(err => console.warn('webcam denied:', err));

@@ -77,7 +77,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
         faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL), // for head pose
       ]);
 
-      console.log('✅ face-api models loaded');
+      
       setModelsLoaded(true);
     } catch (err) {
       console.error('❌ face-api model load failed:', err);
@@ -103,7 +103,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
       if (presence !== prevPresenceRef.current) {
         prevPresenceRef.current = presence;
         onPresenceChange?.(presence);
-        console.log(`👤 user ${presence}`);
+        
       }
 
       if (!detection) {
@@ -116,7 +116,7 @@ export function useFaceDetection(videoRef: React.RefObject<HTMLVideoElement | nu
       if (emotion !== prevEmotionRef.current && confidence > 0.55) {
         prevEmotionRef.current = emotion;
         onEmotionChange?.(emotion, confidence);
-        console.log(`😊 emotion: ${emotion} (${(confidence * 100).toFixed(0)}%)`);
+        
       }
 
       //  HEAD POSE — nod / shake via landmark movement 
