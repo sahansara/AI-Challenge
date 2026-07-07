@@ -38,6 +38,14 @@ export interface Turn {
   content: string;
 }
 
+// Shape returned by getSessions() — one row per distinct session,
+// aggregated from the turns table.
+export interface SessionSummary {
+  session: string;
+  turns: number;
+  last: string; // ISO datetime string (SQLite CURRENT_TIMESTAMP)
+}
+
 export function saveTurn(
   session: string,
   role: "user" | "assistant",
@@ -64,7 +72,7 @@ export function getHistory(session: string, limit = 10): Turn[] {
   return rows.reverse();
 }
 
-export function getSessions() {
+export function getSessions(): SessionSummary[] {
   return getDB()
     .prepare(`
       SELECT session,
@@ -74,5 +82,5 @@ export function getSessions() {
       GROUP BY session
       ORDER BY last DESC
     `)
-    .all();
+    .all() as SessionSummary[];
 }
