@@ -165,64 +165,39 @@ export function useGeminiLive({ language, onTurnComplete, onError }: Options): R
   }, []);
 
   //  RAG tool call 
-  const handleToolCall = async (tc: {
+ const handleToolCall = async (tc: {
   functionCalls: { id: string; name: string; args: Record<string, string> }[]
 }) => {
   go('thinking');
-
-  // filler phrases per language — tells user we're searching
-  const fillers: Record<string, string[]> = {
-    en: [
-      'Ah, let me check that for you real quick.',
-      'One moment, I am searching our knowledge base.',
-      'Sure, give me just a second to look that up.',
-      'Let me find that information for you.',
-    ],
-    si: [
-      ' ඒක මම දැන් බලන්නම්.',
-      'ටිකක් ඉන්න, මම දැන් සොයන්නම්.',
-      'හරි, ඒ ගැන තොරතුරු ගන්නම්.',
-    ],
-    ta: [
-      'ஒரு நிமிடம், நான் இப்போது தேடுகிறேன்.',
-      'சரி, கொஞ்சம் பொறுங்கள், நான் தேடுகிறேன்.',
-      'தகவல் எடுக்கிறேன், ஒரு நிமிடம்.',
-    ],
-  };
-
-  // pick random filler for current language
-  const langFillers = fillers[language] ?? fillers['en'];
-  const filler = langFillers[Math.floor(Math.random() * langFillers.length)];
-
-  // send filler as a model turn so Gemini speaks it immediately
-  if (wsRef.current?.readyState === WebSocket.OPEN) {
-    wsRef.current.send(JSON.stringify({
-      clientContent: {
-        turns: [{ role: 'user', parts: [{ text: `Say exactly this and nothing else: "${filler}"` }] }],
-        turnComplete: true
-      }
-    }));
-  }
-
-  // small delay so filler starts playing before search begins
-  await new Promise(r => setTimeout(r, 800));
 
   const responses = [];
   for (const call of tc.functionCalls ?? []) {
     if (call.name === 'search_knowledge_base') {
       try {
-          const r = await fetch(`/api/rag/search?query=${encodeURIComponent(call.args.query ?? '')}`);
-          const d = await r.json() as { result: string };
-          responses.push({ id: call.id, name: call.name, response: { output: d.result || 'No relevant information found.' } });
-        } catch {
-          responses.push({ id: call.id, name: call.name, response: { output: 'Knowledge base temporarily unavailable.' } });
-        }
+        const r = await fetch(`/api/rag/search?query=${encodeURIComponent(call.args.query ?? '')}`);
+        const d = await r.json() as { result: string };
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: { output: d.result || 'No relevant information found.' }
+        });
+      } catch {
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: { output: 'Knowledge base temporarily unavailable.' }
+        });
       }
     }
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
-    }
-  };
+  }
+
+  // Send toolResponse immediately — no delays, no clientContent injection
+  if (wsRef.current?.readyState === WebSocket.OPEN) {
+    wsRef.current.send(JSON.stringify({
+      toolResponse: { functionResponses: responses }
+    }));
+  }
+};
 
   // Send accumulated PCM to Gemini 
   // Use realtimeInput.audio 

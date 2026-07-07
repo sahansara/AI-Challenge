@@ -1,37 +1,44 @@
 // app/api/rag/search/route.ts
 // ─────────────────────────────────────────────────────────────────
-// PURPOSE: Server-side GET endpoint called by useGeminiLive when
-// Gemini fires the search_knowledge_base tool call.
-//
-// WHY NEEDED: retriever.ts uses Pinecone + Jina (secret server keys)
-// so it CANNOT run in the browser. This route is the bridge:
-//   browser hook → GET /api/rag/search?query=... → retriever.ts → Pinecone
+// FIX: Return shorter, cleaner text so Gemini doesn't loop.
+//   - 2 chunks max (was 4) — less context = faster answer
+//   - 350 chars per chunk (was 600) — concise, Gemini-friendly
+//   - Plain text format, no headers — easier for Gemini to use
 // ─────────────────────────────────────────────────────────────────
-
 import { NextRequest, NextResponse } from 'next/server';
-import { retrieveRelevantChunks, formatChunksForPrompt } from '../../../lib/rag/retriever';
+import { retrieveRelevantChunks } from '../../../lib/rag/retriever';
 
 export async function GET(req: NextRequest) {
   const query = req.nextUrl.searchParams.get('query')?.trim() ?? '';
-
-  if (!query) {
-    return NextResponse.json({ result: '' });
-  }
+  if (!query) return NextResponse.json({ result: '', chunkCount: 0 });
 
   try {
-    // Use a slightly lower threshold (0.4) so Gemini gets more context
-    const chunks = await retrieveRelevantChunks(query, 4, 0.4);
-    const result = formatChunksForPrompt(chunks);
+    // Only 2 chunks — enough context, not overwhelming
+    const chunks = await retrieveRelevantChunks(query, 2, 0.4);
 
-    return NextResponse.json({
-      result: result || 'No specific SLT Mobitel information found for this query. Use your general knowledge about the company.',
-      chunkCount: chunks.length,
+    if (chunks.length === 0) {
+      return NextResponse.json({
+        result: 'No specific information found in the SLT Mobitel knowledge base for this query.',
+        chunkCount: 0,
+      });
+    }
+
+    // Build concise plain-text response — no formatting headers
+    // Truncate each chunk to 350 chars to keep total under 800 chars
+    const lines = chunks.map((c, i) => {
+      const shortText = c.text.length > 350 ? c.text.slice(0, 347) + '...' : c.text;
+      return `[${i + 1}] ${shortText}`;
     });
+
+    const result = lines.join('\n\n');
+
+    return NextResponse.json({ result, chunkCount: chunks.length });
+
   } catch (err) {
     console.error('RAG search error:', err);
-    return NextResponse.json(
-      { result: 'Knowledge base search failed. Use general knowledge.', chunkCount: 0 },
-      { status: 200 }, // return 200 so Gemini still gets a tool response
-    );
+    return NextResponse.json({
+      result: 'Knowledge base search failed. Answer from general SLT Mobitel knowledge.',
+      chunkCount: 0,
+    }, { status: 200 }); // always 200 so Gemini gets a tool response
   }
 }
