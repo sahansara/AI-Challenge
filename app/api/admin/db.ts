@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
   // GET /api/admin/db → all sessions summary
   const sessions = getSessions();
-  const totalTurns = sessions.reduce((acc, s) => acc + s.turns, 0);
+  const totalTurns = sessions.reduce((acc: number, s) => acc + s.turns, 0);
 
   return NextResponse.json({
     info: {
